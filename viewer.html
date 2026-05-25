@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Mesh Viewer</title>
+    <style>
+        body { margin: 0; padding: 0; background-color: #222; color: #fff; font-family: sans-serif; overflow: hidden;}
+        #upload-container { position: absolute; z-index: 10; padding: 20px; background: rgba(0,0,0,0.7); }
+        h3 { margin-top: 0; }
+    </style>
+</head>
+<body>
+
+<div id="upload-container">
+    <h3>Local Mesh Viewer</h3>
+    <p>Select an <code>.obj</code> file (and optionally a <code>.png</code> texture).</p>
+    <input type="file" id="file-input" multiple accept=".obj,.png,.jpg">
+    <p id="status-text" style="color: yellow;"></p>
+</div>
+
+<!-- Three.js + OBJLoader -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+    // Setup Basic Scene
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x333333);
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+    camera.position.z = 5;
+
+    const renderer = new THREE.WebGLRenderer({antialias: true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+
+    // Lights
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444);
+    hemiLight.position.set(0, 20, 0);
+    scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff);
+    dirLight.position.set(0, 20, 10);
+    scene.add(dirLight);
+
+    document.getElementById('file-input').addEventListener('change', function(e) {
+        const files = e.target.files;
+        document.getElementById('status-text').innerText = "Loading files...";
+        
+        objData = null;
+        textureDataUrl = null;
+        
+        let objFound = false;
+        
+        for(let i = 0; i < files.length; i++) {
+            const file = files[i];
+            const name = file.name.toLowerCase();
+            
+            if(name.endsWith('.obj')) {
+                objFound = true;
+                const reader = new FileReader();
+                reader.onload = function(e) { 
+                    objData = e.target.result; 
+                    tryLoad(); 
+                };
+                reader.readAsText(file);
+            } else if(name.endsWith('.png') || name.endsWith('.jpg')) {
+                const reader = new FileReader();
+                reader.onload = function(e) { 
+                    textureDataUrl = e.target.result; 
+                    tryLoad(); 
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+        
+        if(!objFound) {
+            document.getElementById('status-text').innerText = "Please select at least an OBJ file.";
+        }
+    });
+
+    function tryLoad() {
+        if(objData) {
+            loadMeshWithTexture();
+        }
+    }
+
+    function loadMeshWithTexture() {
+        if(currentMesh) scene.remove(currentMesh);
+        document.getElementById('status-text').innerText = "Parsing Mesh...";
+
+        const objLoader = new THREE.OBJLoader();
+        let group;
+        try {
+            group = objLoader.parse(objData);
+        } catch (err) {
+            document.getElementById('status-text').innerText = "Error parsing OBJ.";
+            return;
+        }
+        
+        document.getElementById('status-text').innerText = textureDataUrl ? "Applying Texture..." : "No texture found. Using default material.";
+
+        if(textureDataUrl) {
+            const textureLoader = new THREE.TextureLoader();
+            textureLoader.load(textureDataUrl, function(texture) {
+                applyMaterial(group, new THREE.MeshStandardMaterial({ 
+                    map: texture,
+                    side: THREE.DoubleSide
+                }));
+                finalizeLoad(group);
+            });
+        } else {
+             applyMaterial(group, new THREE.MeshStandardMaterial({ 
+                color: 0xaaaaaa,
+                side: THREE.DoubleSide,
+                wireframe: false
+            }));
+            finalizeLoad(group);
+        }
+    }
+    
+    function applyMaterial(group, material) {
+        group.traverse(function(child) {
+            if(child.isMesh) {
+                child.material = material;
+            }
+        });
+    }
+
+    function finalizeLoad(group) {
+        document.getElementById('status-text').innerText = "Centering Mesh...";
+        // Center Model
+        const box = new THREE.Box3().setFromObject(group);
+        const center = box.getCenter(new THREE.Vector3());
+        group.position.sub(center);
+
+        scene.add(group);
+        currentMesh = group;
+        
+        // Auto-adjust camera distance
+        const size = box.getSize(new THREE.Vector3()).length();
+        camera.position.z = size * 1.5;
+        controls.maxDistance = size * 10;
+        
+        document.getElementById('status-text').innerText = "";
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', onWindowResize, false);
+    function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+</script>
+</body>
+</html>
